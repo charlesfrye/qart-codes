@@ -31,7 +31,7 @@ image = (
 )
 app = modal.App("qart", image=image)
 
-if modal.is_local:
+if modal.is_local():
     test_qr_dataurl_path = here.parent / "assets" / "qr-dataurl.txt"
 else:
     test_qr_dataurl_path = ASSETS_DIR / "qr-dataurl.txt"
