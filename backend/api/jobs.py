@@ -78,7 +78,9 @@ async def read(job_id: str) -> bytes:
     job = await jobs.get.aio(job_id)
     if job is None:
         raise KeyError(f"Job {job_id} not found")
-    payload = job["payload"]
+    payload = job.get("payload")
+    if payload is None:
+        raise KeyError(f"Job {job_id} result not ready")
     await set_status(job_id, JobStatus.CONSUMED)
     return payload
 
@@ -92,18 +94,15 @@ async def generate_and_save(job_id: str, prompt: str, image: str):
         path = path_from_job_id(job_id)
         path.mkdir(parents=True, exist_ok=True)
     except Exception as e:
-        await set_status(job_id, JobStatus.FAILED)
-        jobs[job_id]["error"] = e
+        await set_status(job_id, JobStatus.FAILED, error=str(e))
         return
 
     # await the result
     try:
-        images_bytes = call.get(timeout=90)
-    except TimeoutError as e:
-        await set_status(job_id, JobStatus.FAILED)
-        jobs[job_id]["error"] = e
+        images_bytes = await call.get.aio(timeout=90)
+    except Exception as e:
+        await set_status(job_id, JobStatus.FAILED, error=str(e))
         return
-
     # now call evaluators
     detecteds = [r async for r in scannability.check.map.aio(images_bytes)]
     ratings = [r async for r in aesthetics.score.map.aio(images_bytes)]
@@ -167,9 +166,18 @@ async def get_status(job_id: str) -> JobStatus:
         return JobStatus.UNKNOWN
 
 
-async def set_status(job_id: str, status: JobStatus, payload: Optional[bytes] = None):
+async def set_status(
+    job_id: str,
+    status: JobStatus,
+    payload: Optional[bytes] = None,
+    error: Optional[str] = None,
+):
     print(f"{job_id} setting status to {status}")
-    state = await jobs.pop.aio(job_id)
+    state = await jobs.get.aio(job_id)
+    if state is None:
+        raise KeyError(f"Job {job_id} not found")
     state["status"] = status
     state["payload"] = payload
+    if error is not None:
+        state["error"] = error
     await jobs.put.aio(job_id, state)
